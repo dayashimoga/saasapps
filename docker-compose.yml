@@ -1,0 +1,52 @@
+version: '3.8'
+
+services:
+  # 1. Run all unit and integration test suites
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: npx turbo run test
+
+  # 2. Run lint rules and typescript type-checks
+  lint:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: sh -c "npx turbo run lint && npx turbo run type-check"
+
+  # 3. Development web runner for SaaS applications
+  # Customize product by setting PRODUCT_ID environment variable (e.g. PRODUCT_ID=employees)
+  dev-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000-3012:3000-3012"
+    environment:
+      - PRODUCT_ID=${PRODUCT_ID:-memory}
+      - EXPO_PUBLIC_API_URL=http://localhost:8787
+    command: sh -c "npx turbo run dev --filter=@monorepo/web-$${PRODUCT_ID}"
+
+  # 4. Local development server for Cloudflare Workers API
+  dev-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8787:8787"
+    volumes:
+      - .:/app
+    command: sh -c "cd apps/api-worker && npx wrangler dev --ip 0.0.0.0 --port 8787"
+
+  # 5. Build and run all 13 SaaS applications and backend simultaneously
+  all-apps:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8787:8787"
+      - "3000-3012:3000-3012"
+    volumes:
+      - .:/app
+    command: sh -c "npx turbo run dev"

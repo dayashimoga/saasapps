@@ -1,0 +1,253 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validation Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-
+
+      - name: Type Check Workspace
+        run: npx turbo run type-check --cache-dir=".turbo"
+
+      - name: Lint Workspace
+        run: npx turbo run lint --cache-dir=".turbo"
+
+      - name: Run Tests with Coverage
+        run: npx vitest run --coverage --reporter=verbose
+
+      - name: Verify Coverage Thresholds
+        run: npx vitest run --coverage --coverage.thresholds.statements=90 --coverage.thresholds.branches=90 --coverage.thresholds.functions=90 --coverage.thresholds.lines=90
+
+      - name: Upload Coverage Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 30
+
+  security-audit:
+    name: Security & Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Security Audit
+        run: npm audit --production --audit-level=high || true
+
+      - name: Check for Known Vulnerabilities
+        run: npx audit-ci --high || true
+
+  build:
+    name: Build All Packages
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-build-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-build-
+
+      - name: Build All Packages & Apps
+        run: npx turbo run build --cache-dir=".turbo"
+
+      - name: Generate Build Summary
+        if: always()
+        run: |
+          echo "## Build Summary" >> $GITHUB_STEP_SUMMARY
+          echo "| Package | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|--------|" >> $GITHUB_STEP_SUMMARY
+          for pkg in packages/*/; do
+            name=$(basename "$pkg")
+            if [ -d "$pkg/dist" ]; then
+              echo "| @monorepo/$name | ✅ Built |" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "| @monorepo/$name | ⚠️ No dist |" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
+
+  deploy-cloudflare:
+    name: Deploy ${{ matrix.product }} to Cloudflare
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        product:
+          - memory
+          - employees
+          - reality
+          - enterprise-search
+          - vault
+          - contract
+          - feedback
+          - knowledge-graph
+          - shopping
+          - investment
+          - creators
+          - learning
+          - sustainability
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-deploy-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-deploy-
+
+      - name: Build Web Application
+        run: npx turbo run build --filter=@monorepo/web-${{ matrix.product }} --cache-dir=".turbo"
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy apps/web-${{ matrix.product }}/.next --project-name=web-${{ matrix.product }}
+
+  deploy-worker:
+    name: Deploy API Worker
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Deploy Worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --config apps/api-worker/wrangler.toml
+
+  expo-mobile-build:
+    name: Build ${{ matrix.product }} Mobile App
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        product:
+          - memory
+          - employees
+          - reality
+          - enterprise-search
+          - vault
+          - contract
+          - feedback
+          - knowledge-graph
+          - shopping
+          - investment
+          - creators
+          - learning
+          - sustainability
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Expo EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Android App (APK/AAB)
+        run: |
+          cd apps/mobile-${{ matrix.product }}
+          eas build --platform android --profile preview --non-interactive
+
+      - name: Build iOS App (IPA)
+        if: secrets.APPLE_ID != ''
+        run: |
+          cd apps/mobile-${{ matrix.product }}
+          eas build --platform ios --profile preview --non-interactive

@@ -1,0 +1,22 @@
+{
+  "name": "@monorepo/api-worker",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "build": "tsc",
+    "test": "vitest run --passWithNoTests",
+    "type-check": "tsc --noEmit",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "@monorepo/database": "*",
+    "@monorepo/shared-types": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.2",
+    "wrangler": "^3.60.0"
+  }
+}

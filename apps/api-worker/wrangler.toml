@@ -1,0 +1,21 @@
+name = "api-worker"
+main = "src/index.ts"
+compatibility_date = "2024-06-01"
+
+# Database bindings
+[[d1_databases]]
+binding = "DB"
+database_name = "production-d1"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# KV storage bindings
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000000000000000000000000000"
+
+[alias]
+"@monorepo/database" = "../../packages/database/src/index.ts"
+"@monorepo/shared-types" = "../../packages/shared-types/src/index.ts"
+
+[vars]
+JWT_SECRET = "super-secret-key-enterprise-production"
